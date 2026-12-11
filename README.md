@@ -1,4 +1,4 @@
-# torchfarneback
+# PytorchFarneback
 
 Batched Farnebäck optical flow in PyTorch (CUDA / Apple MPS / CPU) with an OpenCV-like API.
 
