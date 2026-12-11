@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "PytorchFarneback"
+version = "0.0.1"
+description = "Batched Farneback optical flow in PyTorch (CUDA / Apple MPS / CPU) with an OpenCV-like API"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.22", "torch>=2.0"]
+
+[project.optional-dependencies]
+test = ["pytest", "opencv-python-headless"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/PytorchFarneback"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
