@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import torch
 
-from torchfarneback import TorchFarneback, calcOpticalFlowFarneback
+from PytorchFarneback import TorchFarneback, calcOpticalFlowFarneback
 
 cv2 = pytest.importorskip("cv2")
 H, W, M = 200, 280, 40
@@ -50,3 +50,98 @@ def test_batch_equals_single_and_torch_layout():
     t = est.calc(torch.from_numpy(a), torch.from_numpy(b))
     assert t.shape == (2, H, W)
     np.testing.assert_allclose(t.permute(1, 2, 0).numpy(), single, atol=1e-4)
+
+def _localized_elastic_deform_pair(
+    h: int = 200,
+    w: int = 280,
+    patch_shift: tuple[float, float] = (2.2, -2.0),
+    patch_strain: tuple[float, float] = (-0.015, 0.015),
+    seed: int = 42,
+):
+    """
+    Synthesizes two frames with a localized, non-rigidly deforming textured region
+    (translation + axial strain) over a stationary background, overlaid with faint
+    semi-transparent foreground motion streaks.
+    """
+    rng = np.random.default_rng(seed)
+    M = 30
+    yy, xx = np.mgrid[0:h + 2 * M, 0:w + 2 * M].astype(np.float32)
+
+    # Multi-scale background texture
+    fine_tex = cv2.GaussianBlur(
+        rng.standard_normal((h + 2 * M, w + 2 * M)).astype(np.float32),
+        (0, 0), sigmaX=2.2, sigmaY=0.9,
+    )
+    coarse_tex = cv2.GaussianBlur(
+        rng.standard_normal((h + 2 * M, w + 2 * M)).astype(np.float32),
+        (0, 0), sigmaX=9.0, sigmaY=9.0,
+    )
+    tex = 0.65 * (fine_tex / fine_tex.std()) + 0.35 * (coarse_tex / coarse_tex.std())
+    tex = np.clip(tex * 24.0 + 135.0, 20, 235)
+
+    # High-contrast point landmarks embedded in the deforming region
+    cx, cy = M + 0.32 * w, M + 0.52 * h
+    for row in range(-2, 3):
+        for col in range(-3, 3):
+            lx = cx + col * 14.0 + row * 3.0 + rng.normal(0, 1.0)
+            ly = cy + row * 15.0 - col * 2.0 + rng.normal(0, 1.0)
+            cv2.circle(tex, (int(round(lx)), int(round(ly))), radius=2, color=55.0, thickness=-1, lineType=cv2.LINE_AA)
+    tex = cv2.GaussianBlur(tex, (0, 0), 0.8)
+
+    # Smooth Gaussian spatial envelope for localized non-rigid motion
+    rx, ry = 0.24 * w, 0.34 * h
+    region_weight = np.exp(-0.5 * (((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2)).astype(np.float32)
+
+    dx0, dy0 = patch_shift
+    exx, eyy = patch_strain
+    u_full = region_weight * (dx0 + exx * (xx - cx))
+    v_full = region_weight * (dy0 + eyy * (yy - cy))
+
+    f1_full = cv2.remap(
+        tex,
+        xx - u_full,
+        yy - v_full,
+        cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_REFLECT,
+    )
+
+    c = (slice(M, M + h), slice(M, M + w))
+    f0 = tex[c]
+    f1 = f1_full[c]
+    gt_flow = np.stack([u_full[c], v_full[c]], axis=-1)
+    region_roi = region_weight[c] > 0.5
+
+    # Semi-transparent defocused foreground streaks (independent motion distractor)
+    def foreground_streaks(angle_offset: float):
+        haze = np.zeros((h, w), dtype=np.float32)
+        for k in range(8):
+            th = -0.35 + k * 0.11 + angle_offset
+            x0, y0 = 0.25 * w, (0.28 + k * 0.06) * h
+            x1 = x0 + 0.65 * w * np.cos(th)
+            y1 = y0 + 0.65 * w * np.sin(th)
+            cv2.line(haze, (int(x0), int(y0)), (int(x1), int(y1)), color=1.0, thickness=2, lineType=cv2.LINE_AA)
+        return cv2.GaussianBlur(haze, (0, 0), 2.5) * 0.14
+
+    f0 = np.clip(f0 * (1.0 - foreground_streaks(0.0)), 0, 255).astype(np.uint8)
+    f1 = np.clip(f1 * (1.0 - foreground_streaks(0.18)), 0, 255).astype(np.uint8)
+
+    return f0, f1, gt_flow, region_roi
+
+
+def test_localized_elastic_deformation_with_distractor():
+    f0, f1, gt_flow, region_roi = _localized_elastic_deform_pair()
+    flags = 0
+    ref = cv2.calcOpticalFlowFarneback(f0, f1, None, 0.5, 4, 25, 4, 5, 1.2, flags)
+    out = calcOpticalFlowFarneback(f0, f1, None, 0.5, 4, 25, 4, 5, 1.2, flags, device="cpu")
+
+    # Full-frame parity with OpenCV
+    epe_opencv = np.linalg.norm(out - ref, axis=-1)
+    assert epe_opencv.mean() < 0.05
+    assert np.percentile(epe_opencv, 99) < 0.20
+
+    # Ground-truth accuracy inside the deforming ROI
+    epe_gt_roi = np.linalg.norm(out[region_roi] - gt_flow[region_roi], axis=-1)
+    assert epe_gt_roi.mean() < 0.20
+
+    # Mean ROI displacement vector accuracy
+    np.testing.assert_allclose(out[region_roi].mean(axis=0), gt_flow[region_roi].mean(axis=0), atol=0.12)

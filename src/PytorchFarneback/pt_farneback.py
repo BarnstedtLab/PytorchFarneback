@@ -7,7 +7,7 @@ from typing import Optional, Union
 import numpy as np
 import torch
 
-from ._core import farneback_flow, pick_device, poly_expansion_kernels
+from .core import farneback_flow, pick_device, poly_expansion_kernels
 
 OPTFLOW_USE_INITIAL_FLOW = 4       # same values as cv2
 OPTFLOW_FARNEBACK_GAUSSIAN = 256   # not supported (box window only)

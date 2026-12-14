@@ -2,8 +2,9 @@
 Author: Jakob Faust (j.faust(at)eni-g.de)
 Date: 11.12.2026
 
-Implementation of Farneback optical flow in PyTorch, based on the original OpenCV implementation.
-This implementation is designed to be compatible with CUDA, Apple MPS, and CPU, and it follows the parameter names and conventions used in OpenCV's `cv2.calcOpticalFlowFarneback` function.
+Implementation of Farneback optical flow in PyTorch, based on the original OpenCV implementation ('Two Frame Motion Estimation Based on Polynomial Expansion' (Farneback, 2003)).
+This implementation is designed to be compatible with CUDA, Apple MPS, and CPU.
+It follows the parameter names and conventions used in OpenCV's `cv2.calcOpticalFlowFarneback` function.
 """
 from __future__ import annotations
 
@@ -192,6 +193,7 @@ def _lk_step(flow, q1, l1, c2, base, scale, win_size):
     db_x = dl[:, 0:1] + A_xx * fx + A_xy * fy
     db_y = dl[:, 1:2] + A_xy * fx + A_yy * fy
 
+
     # Compute the local least-squares solution for the flow update using the windowed polynomial expansion coefficients and the local gradients.
     # This is basically just lukas-kanade on the polynomial expansion coefficients and not on the raw pixel values.
     pack = torch.cat([
@@ -201,6 +203,7 @@ def _lk_step(flow, q1, l1, c2, base, scale, win_size):
         A_xx * db_x + A_xy * db_y,
         A_xy * db_x + A_yy * db_y,
     ], dim=1).mul_(in_b)
+
 
     g = _box(pack, win_size)
     G11 = g[:, 0:1] + 1e-3
