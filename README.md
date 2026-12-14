@@ -1,6 +1,6 @@
 # PytorchFarneback
 
-Batched, fully differentiable Farnebäck optical flow in PyTorch (CUDA / Apple MPS / CPU) with an OpenCV-like API.
+Batched, fully differentiable Farnebäck optical flow implementation in PyTorch (CUDA / Apple MPS / CPU) with an OpenCV-like API.
 
 ```python
 from PytorchFarneback import TorchFarneback, calcOpticalFlowFarneback
@@ -15,7 +15,7 @@ flows = of.calc(prev_stack, next_stack)                        # (B, H, W) -> (B
 flows_t = of.calc(torch_prev, torch_next)                      # torch in -> torch out (B, 2, H, W), stays on device
 flows_grad = of.calc(torch_prev, torch_next, enable_grad=True) # differentiable wrt input tensors (autograd-compatible)
 ````
-### Notes on differntiablity
+### Notes on differentiablity
 Because the entire pyramid, polynomial expansion, and iterative solver are implemented with native differentiable PyTorch ops (`enable_grad=True`), you can backpropagate directly through the flow field into upstream models or parameters.
 Use cases might include:
 - **Upstream network supervision:** Train neural networks using motion/flow consistency losses without needing a heavy neural optical-flow backbone such as RAFT with sufficient accuracy.
