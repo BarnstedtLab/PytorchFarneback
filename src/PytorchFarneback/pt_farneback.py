@@ -82,8 +82,13 @@ class TorchFarneback:
         return t.to(self.device, non_blocking=True).to(torch.float32), batched
 
     # ------------------------------------------------------------------ main entry
-    @torch.no_grad()
-    def calc(self, prev: ArrayLike, next: ArrayLike, flow: Optional[ArrayLike] = None) -> ArrayLike:
+    def calc(
+        self,
+        prev: ArrayLike,
+        next: ArrayLike,
+        flow: Optional[ArrayLike] = None,
+        enable_grad: bool = False,
+    ) -> ArrayLike:
         """Compute flow prev -> next.
         
         Arguments
@@ -91,6 +96,7 @@ class TorchFarneback:
         prev: (H,W)/(B,H,W) grayscale image, uint8 or float on the 0..255 scale.
         next: (H,W)/(B,H,W) grayscale image, uint8 or float on the 0..255 scale.
         flow: (H,W,2)/(B,H,W,2) initial flow estimate (optional).
+        enable_grad: bool, if True keeps the autograd computation graph for PyTorch tensor inputs.
         
         Returns
         ===========
@@ -98,6 +104,9 @@ class TorchFarneback:
             If the input was a numpy array, the output is a numpy array on CPU.
         """
         return_numpy = isinstance(prev, np.ndarray)
+        if enable_grad and (return_numpy or isinstance(next, np.ndarray)):
+            raise ValueError("enable_grad=True requires torch.Tensor inputs, not numpy arrays")
+
         p, batched = self._to_batch(prev, "prev")
         n, _ = self._to_batch(next, "next")
         if p.shape != n.shape:
@@ -112,8 +121,10 @@ class TorchFarneback:
             if init.shape[0] != p.shape[0] or init.shape[-2:] != p.shape[-2:]:
                 raise ValueError("initial flow shape does not match images")
 
-        out = farneback_flow(p, n, self._filters, self.winsize, self.levels, self.pyr_scale,
-                             self.iterations, self.fine_iterations, init)          # (B,2,H,W)
+        out = farneback_flow(
+            p, n, self._filters, self.winsize, self.levels, self.pyr_scale,
+            self.iterations, self.fine_iterations, init, enable_grad=enable_grad
+        )                                                                           # (B,2,H,W)
         if return_numpy:
             out = out.permute(0, 2, 3, 1).cpu().numpy()                             # (B,H,W,2)
         return out if batched else out[0]
@@ -126,9 +137,11 @@ def _cached(pyr_scale, levels, winsize, iterations, poly_n, poly_sigma, device):
     return TorchFarneback(pyr_scale, levels, winsize, iterations, poly_n, poly_sigma, device)
 
 
-def calcOpticalFlowFarneback(prev, next, flow, pyr_scale, levels, winsize, iterations, poly_n, poly_sigma,
-                             flags=0, device="auto"):
-    """Mirrors``cv2.calcOpticalFlowFarneback`` argument order.
+def calcOpticalFlowFarneback(
+    prev, next, flow, pyr_scale, levels, winsize, iterations, poly_n, poly_sigma,
+    flags=0, device="auto", enable_grad: bool = False,
+):
+    """Mirrors ``cv2.calcOpticalFlowFarneback`` argument order.
     
     Returns
     =========
@@ -138,4 +151,9 @@ def calcOpticalFlowFarneback(prev, next, flow, pyr_scale, levels, winsize, itera
     if flags & OPTFLOW_FARNEBACK_GAUSSIAN:
         raise NotImplementedError("OPTFLOW_FARNEBACK_GAUSSIAN is not supported (box window only)")
     est = _cached(pyr_scale, levels, winsize, iterations, poly_n, poly_sigma, str(pick_device(device)))
-    return est.calc(prev, next, flow if (flags & OPTFLOW_USE_INITIAL_FLOW) else None)
+    return est.calc(
+        prev,
+        next,
+        flow if (flags & OPTFLOW_USE_INITIAL_FLOW) else None,
+        enable_grad=enable_grad,
+    )

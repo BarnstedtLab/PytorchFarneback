@@ -193,7 +193,6 @@ def _lk_step(flow, q1, l1, c2, base, scale, win_size):
     db_x = dl[:, 0:1] + A_xx * fx + A_xy * fy
     db_y = dl[:, 1:2] + A_xy * fx + A_yy * fy
 
-
     # Compute the local least-squares solution for the flow update using the windowed polynomial expansion coefficients and the local gradients.
     # This is basically just lukas-kanade on the polynomial expansion coefficients and not on the raw pixel values.
     pack = torch.cat([
@@ -202,7 +201,7 @@ def _lk_step(flow, q1, l1, c2, base, scale, win_size):
         A_xy * A_xy + A_yy * A_yy,
         A_xx * db_x + A_xy * db_y,
         A_xy * db_x + A_yy * db_y,
-    ], dim=1).mul_(in_b)
+    ], dim=1) * in_b
 
 
     g = _box(pack, win_size)
@@ -236,7 +235,6 @@ def _cudnn_ctx(device):
     return nullcontext()
 
 
-@torch.no_grad()
 def farneback_flow(
     prev_batch: torch.Tensor,
     cur_batch: torch.Tensor,
@@ -247,6 +245,7 @@ def farneback_flow(
     n_iters: int = 5,
     fine_iters: Optional[int] = None,
     init_flow: Optional[torch.Tensor] = None,
+    enable_grad: bool = False,
 ) -> torch.Tensor:
     """
     Compute Farneback optical flow between two batches of grayscale images.
@@ -274,7 +273,7 @@ def farneback_flow(
     win_size = int(win_size) | 1
     pad_poly = poly_filters.shape[-1] // 2
 
-    with _cudnn_ctx(device):
+    with torch.set_grad_enabled(enable_grad), _cudnn_ctx(device):
         pyr_sigma = 0.5 * (1.0 / pyr_scale - 1.0)
         pyr_rad = max(1, int(round(2.5 * pyr_sigma)))
         px = torch.arange(-pyr_rad, pyr_rad + 1, dtype=torch.float32, device=device)

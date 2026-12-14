@@ -1,28 +1,23 @@
 # PytorchFarneback
 
-Batched Farnebäck optical flow in PyTorch (CUDA / Apple MPS / CPU) with an OpenCV-like API.
+Batched, fully differentiable Farnebäck optical flow in PyTorch (CUDA / Apple MPS / CPU) with an OpenCV-like API.
 
 ```python
-import cv2
-from torchfarneback import TorchFarneback, calcOpticalFlowFarneback
+from PytorchFarneback import TorchFarneback, calcOpticalFlowFarneback
 
 # 1) cv2 drop-in (same argument order, returns numpy (H, W, 2))
 flow = calcOpticalFlowFarneback(prev_gray, next_gray, None, 0.5, 5, 25, 5, 5, 1.2, 0)
 
 # 2) reusable, batched estimator (poly filters are built once)
 of = TorchFarneback(winsize=25, levels=5, iterations=5, device="auto", fine_iterations=2)
-flow  = of.calc(prev_gray, next_gray)             # (H, W) -> (H, W, 2)
-flows = of.calc(prev_stack, next_stack)           # (B, H, W) -> (B, H, W, 2)
-flows_t = of.calc(torch_prev, torch_next)         # torch in -> torch out (B, 2, H, W), stays on device
-```
+flow  = of.calc(prev_gray, next_gray)                          # (H, W) -> (H, W, 2)
+flows = of.calc(prev_stack, next_stack)                        # (B, H, W) -> (B, H, W, 2)
+flows_t = of.calc(torch_prev, torch_next)                      # torch in -> torch out (B, 2, H, W), stays on device
+flows_grad = of.calc(torch_prev, torch_next, enable_grad=True) # differentiable wrt input tensors (autograd-compatible)
 
-Inputs are expected to be grayscale, uint8 or float on the 0..255 scale.
-Not supported: `OPTFLOW_FARNEBACK_GAUSSIAN`.
-
-## Install
-Install the PyTorch build you need first (see pytorch.org), then:
-```
-pip install .
-```
-Video decoding is **not** part of this package.
-Use anything like OpenCV, PyAV, decord, to decode / load videos in code.
+## Notes on differnetiablity.
+Because the entire pyramid, polynomial expansion, and iterative solver are implemented with native differentiable PyTorch ops (`enable_grad=True`), you can backpropagate directly through the flow field into upstream models or parameters.
+Use cases might include:
+- **Upstream network supervision:** Train neural networks using motion/flow consistency losses without needing a heavy neural optical-flow backbone such as RAFT with sufficient accuracy.
+- **Differentiable physics & registration:** Optimize parameterized warps, biomechanical tissue models, or non-rigid alignment fields by matching rendered frames against observed video flow.
+- **End-to-end video pipelines:** Use classical dense motion features inside PyTorch training loops without breaking the computation graph or transferring tensors to CPU/OpenCV.

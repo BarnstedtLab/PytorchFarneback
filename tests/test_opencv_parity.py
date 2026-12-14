@@ -39,6 +39,20 @@ def test_matches_opencv(name):
     assert np.linalg.norm(out[s] - ref[s], axis=-1).mean() < 0.05
     assert np.linalg.norm(out[s] - gt[s], axis=-1).mean() < 0.25
 
+def test_differentiable_grad_flow():
+    a, b, _ = _pair(*FIELDS["smooth"])
+    ta = torch.from_numpy(a).float().requires_grad_(True)
+    tb = torch.from_numpy(b).float().requires_grad_(True)
+
+    est = TorchFarneback(device="cpu")
+    flow = est.calc(ta, tb, enable_grad=True)
+    loss = flow.pow(2).mean()
+    loss.backward()
+
+    assert ta.grad is not None and torch.isfinite(ta.grad).all()
+    assert tb.grad is not None and torch.isfinite(tb.grad).all()
+    assert ta.grad.abs().sum() > 0
+
 
 def test_batch_equals_single_and_torch_layout():
     a, b, _ = _pair(*FIELDS["smooth"])
