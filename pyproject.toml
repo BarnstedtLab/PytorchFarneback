@@ -5,10 +5,17 @@ build-backend = "hatchling.build"
 [project]
 name = "PytorchFarneback"
 version = "0.0.1"
-description = "Batched Farneback optical flow in PyTorch (CUDA / Apple MPS / CPU) with an OpenCV-like API"
+license = "LGPL-3.0-or-later"  # or "LGPL-3.0-only"
+license-files = ["LICENSE"]
+description = "Batched, differentiable Farneback optical flow in PyTorch (CUDA / Apple MPS / CPU) with an OpenCV-like API"
 readme = "README.md"
+authors = [{ name = "Jakob Faust", email = "j.faust@eni-g.de" }]
 requires-python = ">=3.9"
 dependencies = ["numpy>=1.22", "torch>=2.0"]
+
+[project.urls]
+Homepage = "https://github.com/BarnstedtLab/PytorchFarneback"
+Repository = "https://github.com/BarnstedtLab/PytorchFarneback"
 
 [project.optional-dependencies]
 test = ["pytest", "opencv-python-headless"]
@@ -18,3 +25,4 @@ packages = ["src/PytorchFarneback"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-p no:anyio"
