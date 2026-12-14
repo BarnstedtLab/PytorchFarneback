@@ -14,8 +14,8 @@ flow  = of.calc(prev_gray, next_gray)                          # (H, W) -> (H, W
 flows = of.calc(prev_stack, next_stack)                        # (B, H, W) -> (B, H, W, 2)
 flows_t = of.calc(torch_prev, torch_next)                      # torch in -> torch out (B, 2, H, W), stays on device
 flows_grad = of.calc(torch_prev, torch_next, enable_grad=True) # differentiable wrt input tensors (autograd-compatible)
-
-## Notes on differnetiablity.
+````
+### Notes on differntiablity
 Because the entire pyramid, polynomial expansion, and iterative solver are implemented with native differentiable PyTorch ops (`enable_grad=True`), you can backpropagate directly through the flow field into upstream models or parameters.
 Use cases might include:
 - **Upstream network supervision:** Train neural networks using motion/flow consistency losses without needing a heavy neural optical-flow backbone such as RAFT with sufficient accuracy.
