@@ -1,6 +1,6 @@
-# torchfarneback
+# PytorchFarneback
 
-Batched Farneback optical flow in PyTorch (CUDA / Apple MPS / CPU) with an OpenCV-like API.
+Batched Farnebäck optical flow in PyTorch (CUDA / Apple MPS / CPU) with an OpenCV-like API.
 
 ```python
 import cv2
@@ -16,12 +16,13 @@ flows = of.calc(prev_stack, next_stack)           # (B, H, W) -> (B, H, W, 2)
 flows_t = of.calc(torch_prev, torch_next)         # torch in -> torch out (B, 2, H, W), stays on device
 ```
 
-Inputs are grayscale, uint8 or float on the 0..255 scale. Not supported: `OPTFLOW_FARNEBACK_GAUSSIAN`.
+Inputs are expected to be grayscale, uint8 or float on the 0..255 scale.
+Not supported: `OPTFLOW_FARNEBACK_GAUSSIAN`.
 
 ## Install
 Install the PyTorch build you need first (see pytorch.org), then:
 ```
-pip install .            # or: pip install -e ".[test]"
-pytest
+pip install .
 ```
-Video decoding is deliberately **not** part of this package; use OpenCV, PyAV, decord, ... in your own code.
+Video decoding is **not** part of this package.
+Use anything like OpenCV, PyAV, decord, to decode / load videos in code.
