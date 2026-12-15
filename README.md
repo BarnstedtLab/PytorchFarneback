@@ -22,6 +22,29 @@ Use cases might include:
 - **Differentiable physics & registration:** Optimize parameterized warps, biomechanical tissue models, or non-rigid alignment fields by matching rendered frames against observed video flow.
 - **End-to-end video pipelines:** Use classical dense motion features inside PyTorch training loops without breaking the computation graph or transferring tensors to CPU/OpenCV.
 
+## Benchmarks
 
-### Runtime benchmarks
-<img width="2250" height="1200" alt="bechmark_runtime_resolution_640x480_bkrnd" src="https://github.com/user-attachments/assets/84e2f35c-bb37-4685-adcd-41628887314d" />
+### Methodology & Hardware
+* **Baseline:** OpenCV's Farnebäck optical flow implementation with CUDA support (compiled on the machine directly).
+* **Dataset:** Synthetic video data with known ground truth displacement fields.
+* **Hardware:** NVIDIA A100 GPU slice (14 SMs, 10 GB VRAM).
+
+---
+
+### Runtime Performance
+Execution time evaluated across batch sizes (baseline: `640x480`):
+
+<img width="2250" height="1200" alt="benchmark_runtime_resolution_640x480_bkrnd" src="https://github.com/user-attachments/assets/84e2f35c-bb37-4685-adcd-41628887314d" />
+
+---
+
+### Accuracy (Endpoint Error)
+Accuracy is measured using **Endpoint Error (EPE)**—the Euclidean distance between the ground truth displacement vector and the estimated displacement vector.
+
+#### Multi-Frame Sequence Comparison
+<img width="6000" height="1140" alt="benchmark_precision_epe_farneback_bkrnd" src="https://github.com/user-attachments/assets/8def3599-2361-4b40-aaaa-e7ce41005d28" />
+
+#### Single-Frame Comparison
+<img width="4800" height="1140" alt="benchmark_precision_epe_farneback_singleframe_bkrnd" src="https://github.com/user-attachments/assets/4a25526a-ada2-426e-a625-10d35d2921ef" />
+
+
