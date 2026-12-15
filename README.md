@@ -21,3 +21,7 @@ Use cases might include:
 - **Upstream network supervision:** Train neural networks using motion/flow consistency losses without needing a heavy neural optical-flow backbone such as RAFT with sufficient accuracy.
 - **Differentiable physics & registration:** Optimize parameterized warps, biomechanical tissue models, or non-rigid alignment fields by matching rendered frames against observed video flow.
 - **End-to-end video pipelines:** Use classical dense motion features inside PyTorch training loops without breaking the computation graph or transferring tensors to CPU/OpenCV.
+
+
+### Runtime benchmarks
+<img width="2250" height="1200" alt="bechmark_runtime_resolution_640x480_bkrnd" src="https://github.com/user-attachments/assets/84e2f35c-bb37-4685-adcd-41628887314d" />
