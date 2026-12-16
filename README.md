@@ -39,14 +39,14 @@ Execution time evaluated across batch sizes (baseline: `640x480`):
 
 ---
 
-https://github.com/user-attachments/assets/fa14c4dd-dd57-4b15-8506-465d5ed956b0
+<img width="800" height="192" alt="farneback_gif" src="https://github.com/user-attachments/assets/3d2408cd-8db8-4c55-8410-d9ea8239503c" />
 
 
 ### Accuracy (Endpoint Error)
 Accuracy is measured using **Endpoint Error (EPE)**—the Euclidean distance between the ground truth displacement vector and the estimated displacement vector.
 
 #### Multi-Frame Sequence Comparison
-<img width="6000" height="1140" alt="benchmark_precision_epe_farneback_bkrnd" src="https://github.com/user-attachments/assets/8def3599-2361-4b40-aaaa-e7ce41005d28" />
+<img width="2354" height="951" alt="output" src="https://github.com/user-attachments/assets/1df1c22d-af19-490a-b312-d48770bb2d0e" />
 
 #### Single-Frame Comparison
 <img width="4800" height="1140" alt="benchmark_precision_epe_farneback_singleframe_bkrnd" src="https://github.com/user-attachments/assets/4a25526a-ada2-426e-a625-10d35d2921ef" />
