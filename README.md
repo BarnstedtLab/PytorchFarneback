@@ -44,6 +44,7 @@ Execution time evaluated across batch sizes (baseline: `640x480`):
 
 ### Accuracy (Endpoint Error)
 Accuracy is measured using **Endpoint Error (EPE)**—the Euclidean distance between the ground truth displacement vector and the estimated displacement vector.
+Directional accuracy is measured using Angular Error (AE)—the 3D spatiotemporal angle between the ground truth flow vector $(u_{\text{gt}}, v_{\text{gt}}, 1)$ and the estimated flow vector $(u, v, 1)$ 
 
 #### Multi-Frame Sequence Comparison
 <img width="2354" height="951" alt="output" src="https://github.com/user-attachments/assets/1df1c22d-af19-490a-b312-d48770bb2d0e" />
