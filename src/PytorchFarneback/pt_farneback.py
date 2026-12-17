@@ -51,18 +51,27 @@ class TorchFarneback:
 
     def __init__(self, pyr_scale: float = 0.5, levels: int = 5, winsize: int = 25, iterations: int = 5,
                  poly_n: int = 5, poly_sigma: float = 1.2, device="auto",
-                 fine_iterations: Optional[int] = None):
-        if not 0.0 < pyr_scale < 1.0:
-            raise ValueError("pyr_scale must be in (0, 1)")
-        if levels < 1 or winsize < 1 or iterations < 1:
-            raise ValueError("levels, winsize and iterations must be >= 1")
-        if poly_n < 3 or poly_n % 2 == 0:
-            raise ValueError("poly_n must be odd and >= 3 (OpenCV uses 5 or 7)")
+                 fine_iterations: Optional[int] = None,
+                 motion_model='translation', return_grad=False):
+        # if not 0.0 < pyr_scale < 1.0:
+        #     raise ValueError("pyr_scale must be in (0, 1)")
+        # if levels < 1 or winsize < 1 or iterations < 1:
+        #     raise ValueError("levels, winsize and iterations must be >= 1")
+        # if poly_n < 3 or poly_n % 2 == 0:
+        #     raise ValueError("poly_n must be odd and >= 3 (OpenCV uses 5 or 7)")
+        if levels < 0:
+            raise ValueError("levels must be >= 0 (0 means no pyramid)")
+        if winsize < 1 or iterations < 1:
+            raise ValueError("winsize and iterations must be >= 1")
+        if poly_n < 1:
+            raise ValueError("poly_n must be >= 1 (OpenCV uses 5 or 7)")
         self.pyr_scale, self.levels, self.winsize = pyr_scale, levels, winsize
         self.iterations, self.poly_n, self.poly_sigma = iterations, poly_n, poly_sigma
         self.fine_iterations = fine_iterations
         self.device = pick_device(device)
         self._filters = poly_expansion_kernels(poly_n, poly_sigma, self.device)
+        self.motion_model = motion_model
+        self.return_grad = return_grad
 
     # ------------------------------------------------------------------ helpers
     def _to_batch(self, x: ArrayLike, name: str):
@@ -123,23 +132,29 @@ class TorchFarneback:
 
         out = farneback_flow(
             p, n, self._filters, self.winsize, self.levels, self.pyr_scale,
-            self.iterations, self.fine_iterations, init, enable_grad=enable_grad
-        )                                                                           # (B,2,H,W)
+            self.iterations, self.fine_iterations, init, enable_grad=enable_grad,
+            motion_model=self.motion_model, return_grad=self.return_grad
+        )                                                                          # (B,2,H,W)
+        
+        outs = list(out) if self.return_grad else [out]      # flow (B,2,H,W), grad (B,4,H,W)
         if return_numpy:
-            out = out.permute(0, 2, 3, 1).cpu().numpy()                             # (B,H,W,2)
-        return out if batched else out[0]
+            outs = [o.permute(0, 2, 3, 1).cpu().numpy() for o in outs]  # channels last
+        if not batched:
+            outs = [o[0] for o in outs]
+        return tuple(outs) if self.return_grad else outs[0]
 
     __call__ = calc
 
 
 @lru_cache(maxsize=8)
-def _cached(pyr_scale, levels, winsize, iterations, poly_n, poly_sigma, device):
-    return TorchFarneback(pyr_scale, levels, winsize, iterations, poly_n, poly_sigma, device)
+def _cached(pyr_scale, levels, winsize, iterations, poly_n, poly_sigma, device, motion_model, return_grad):
+    return TorchFarneback(pyr_scale, levels, winsize, iterations, poly_n, poly_sigma, device, motion_model=motion_model, return_grad=return_grad)
 
 
 def calcOpticalFlowFarneback(
     prev, next, flow, pyr_scale, levels, winsize, iterations, poly_n, poly_sigma,
     flags=0, device="auto", enable_grad: bool = False,
+    motion_model = 'translation', return_grad = False
 ):
     """Mirrors ``cv2.calcOpticalFlowFarneback`` argument order.
     
@@ -150,7 +165,9 @@ def calcOpticalFlowFarneback(
     """
     if flags & OPTFLOW_FARNEBACK_GAUSSIAN:
         raise NotImplementedError("OPTFLOW_FARNEBACK_GAUSSIAN is not supported (box window only)")
-    est = _cached(pyr_scale, levels, winsize, iterations, poly_n, poly_sigma, str(pick_device(device)))
+    est = _cached(pyr_scale, levels, winsize, iterations, poly_n, poly_sigma,
+                  str(pick_device(device)), motion_model, return_grad
+            )
     return est.calc(
         prev,
         next,
