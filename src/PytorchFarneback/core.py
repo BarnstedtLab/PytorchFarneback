@@ -45,32 +45,6 @@ def pick_device(device=None) -> torch.device:
         return torch.device("mps")
     return torch.device("cpu")
 
-
-# def poly_expansion_kernels(poly_n: int, poly_sigma: float, device: torch.device) -> torch.Tensor:
-#     """Gaussian-weighted least-squares polynomial expansion filters, shape (5, 1, n, n).
-
-#     Arguments
-#     ==========
-#     poly_n: odd kernel size (5 or 7)
-#     poly_sigma: Gaussian smoothing sigma (1.1 for n=5, 1.5 for n=7)
-#     device: torch.device
-
-#     Returns
-#     ==========
-#     filters: (5, 1, n, n) float32 tensor on the specified device. Output channels: [xx, yy, 0.5*xy, x, y].
-#     """
-#     n = poly_n // 2
-#     x = torch.arange(-n, n + 1, dtype=torch.float64)
-#     g = torch.exp(-(x ** 2) / (2.0 * poly_sigma ** 2))
-#     yy, xx = torch.meshgrid(x, x, indexing="ij")
-#     w = torch.outer(g, g).reshape(-1)
-#     basis = torch.stack([torch.ones_like(xx), xx, yy, xx ** 2, yy ** 2, xx * yy], dim=-1).reshape(-1, 6)
-#     G = (basis * w[:, None]).T @ basis
-#     K = (torch.linalg.inv(G) @ (basis * w[:, None]).T).reshape(6, poly_n, poly_n)  # [1,x,y,xx,yy,xy]
-#     out = torch.stack([K[3], K[4], 0.5 * K[5], K[1], K[2]], dim=0).unsqueeze(1)
-#     return out.to(device=device, dtype=torch.float32).contiguous()
-
-
 def poly_expansion_kernels(poly_n: int, poly_sigma: float, device: torch.device) -> torch.Tensor:
     """Gaussian-weighted least-squares polynomial expansion filters, shape (5, 1, 2n+1, 2n+1).
 
@@ -286,90 +260,6 @@ def _cudnn_ctx(device):
     if device.type == "cuda":
         return torch.backends.cudnn.flags(enabled=True, benchmark=True, deterministic=False, allow_tf32=False)
     return nullcontext()
-
-
-# def farneback_flow(
-#     prev_batch: torch.Tensor,
-#     cur_batch: torch.Tensor,
-#     poly_filters: torch.Tensor,
-#     win_size: int = 25,
-#     num_levels: int = 5,
-#     pyr_scale: float = 0.5,
-#     n_iters: int = 5,
-#     fine_iters: Optional[int] = None,
-#     init_flow: Optional[torch.Tensor] = None,
-#     enable_grad: bool = False,
-# ) -> torch.Tensor:
-#     """
-#     Compute Farneback optical flow between two batches of grayscale images.
-#     Each frame in the prev batch must have its corresponding (next) frame in the cur batch.
-
-#     Arguments
-#     ==========
-#     prev_batch: (B,1,H,W) float32 tensor on the 0..255 scale, previous frames.
-#     cur_batch: (B,1,H,W) float32 tensor on the 0..255 scale, current frames.
-#     poly_filters: (5,1,n,n) float32 tensor, polynomial expansion filters.
-#     win_size: int, window size for local averaging (must be odd).
-#     num_levels: int, number of pyramid levels.
-#     pyr_scale: float, pyramid scale factor between levels.
-#     n_iters: int, number of iterations at each pyramid level.
-#     fine_iters: Optional[int], number of iterations at the finest level (if None, uses n_iters).
-#     init_flow: Optional[torch.Tensor], initial flow estimate (B,2,H,W) at full resolution.
-
-#     Returns
-#     ==========
-#     flow: (B,2,H,W) float32 tensor representing the estimated optical flow from prev to cur.
-
-#     """
-#     B, _, H0, W0 = prev_batch.shape
-#     device = prev_batch.device
-#     win_size = int(win_size) | 1
-#     pad_poly = poly_filters.shape[-1] // 2
-
-#     with torch.set_grad_enabled(enable_grad), _cudnn_ctx(device):
-#         pyr_sigma = 0.5 * (1.0 / pyr_scale - 1.0)
-#         pyr_rad = max(1, int(round(2.5 * pyr_sigma)))
-#         px = torch.arange(-pyr_rad, pyr_rad + 1, dtype=torch.float32, device=device)
-#         pg = torch.exp(-(px ** 2) / (2.0 * max(pyr_sigma, 1e-3) ** 2))
-#         pg = pg / pg.sum()
-#         pyr_kx, pyr_ky = pg.view(1, 1, 1, -1), pg.view(1, 1, -1, 1)
-
-#         pyr = [torch.cat([prev_batch, cur_batch], dim=0)]  # prev and cur as one 2B batch
-#         for _ in range(1, num_levels):
-#             h = int(round(pyr[-1].shape[2] * pyr_scale))
-#             w = int(round(pyr[-1].shape[3] * pyr_scale))
-#             if min(h, w) < 16:
-#                 break
-#             blur = F.conv2d(F.pad(pyr[-1], (pyr_rad,) * 4, mode="replicate"), pyr_kx)
-#             blur = F.conv2d(blur, pyr_ky)
-#             pyr.append(F.interpolate(blur, size=(h, w), mode="bilinear", align_corners=False))
-
-#         flow = None
-#         for lvl in reversed(range(len(pyr))):
-#             img = pyr[lvl]
-#             H, W = img.shape[2:]
-
-#             if flow is None:
-#                 if init_flow is None:
-#                     flow = torch.zeros((B, 2, H, W), dtype=torch.float32, device=device)
-#                 else:
-#                     flow = F.interpolate(init_flow.to(torch.float32), size=(H, W), mode="area")
-#                     flow = flow * flow.new_tensor([W / W0, H / H0]).view(1, 2, 1, 1)
-#             else:
-#                 sy, sx = H / flow.shape[2], W / flow.shape[3]
-#                 flow = F.interpolate(flow, size=(H, W), mode="bilinear", align_corners=False)
-#                 flow = flow * flow.new_tensor([sx, sy]).view(1, 2, 1, 1)
-
-#             coef = F.conv2d(F.pad(img, (pad_poly,) * 4, mode="replicate"), poly_filters)  # (2B,5,H,W)
-#             c1, c2 = coef[:B], coef[B:].contiguous()
-#             q1, l1 = c1[:, :3].contiguous(), c1[:, 3:].contiguous()
-
-#             base, scale = _base_grid(H, W, device)
-#             iters = fine_iters if (lvl == 0 and fine_iters is not None) else n_iters
-#             for _ in range(iters):
-#                 flow = _lk_step(flow, q1, l1, c2, base, scale, win_size)
-#     return flow
-
 
 def farneback_flow(
     prev_batch: torch.Tensor,
