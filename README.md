@@ -1,7 +1,7 @@
 
 # PytorchFarneback
 
-Batched, fully differentiable Farnebäck optical flow implementation in PyTorch (CUDA / Apple MPS / CPU) with an OpenCV-like API.
+Batched, fully differentiable Farnebäck optical flow in PyTorch (CUDA / Apple MPS / CPU), featuring an OpenCV-like API and optional affine motion model.
 
 ```python
 from PytorchFarneback import TorchFarneback, calcOpticalFlowFarneback
@@ -52,7 +52,7 @@ rotation  = grad[..., 2] - grad[..., 1]      # curl
 
 On synthetic images with a known stretch, the affine model reduced the mean endpoint error from 0.10 to 0.01 px (fine texture) and from 0.16 to 0.06 px (weak, noisy texture).
 
-Note that this mode is considerably slower (about 11× on CPU at 640×480 in our test) and needs much more memory, so use smaller batches. Both options default to the standard translation model.
+Note that this mode is considerably slower since it solves a 6x6 linear equation system compared to 2x2 (about 11× on CPU at 640×480 in our test) and needs much more memory, so use smaller batches. Both options default to the standard translation model.
 
 
 ### Notes on differentiable optical flow
