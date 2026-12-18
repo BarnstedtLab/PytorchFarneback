@@ -16,6 +16,45 @@ flows = of.calc(prev_stack, next_stack)                        # (B, H, W) -> (B
 flows_t = of.calc(torch_prev, torch_next)                      # torch in -> torch out (B, 2, H, W), stays on device
 flows_grad = of.calc(torch_prev, torch_next, enable_grad=True) # differentiable wrt input tensors (autograd-compatible)
 ````
+
+## Installation
+
+```bash
+pip install PytorchFarneback
+```
+
+Requires Python ≥ 3.9, PyTorch ≥ 2.0 and NumPy ≥ 1.22.
+For a specific CUDA build of PyTorch, install it first as described on [pytorch.org](https://pytorch.org/get-started/locally/).
+
+From source, with the test dependencies (OpenCV is only needed for the parity tests):
+
+```bash
+git clone https://github.com/BarnstedtLab/PytorchFarneback
+cd PytorchFarneback
+pip install -e ".[test]"
+pytest
+```
+
+## Affine motion model
+
+By default, each window is assumed to move as a single translation, like OpenCV. With `motion_model="affine"`, the motion inside each window is allowed to vary linearly (stretch, shear, rotation), which suits non-rigid motion such as deforming tissue.
+
+```python
+of = TorchFarneback(winsize=25, motion_model="affine", return_grad=True)
+flow, grad = of.calc(prev_gray, next_gray)   # (H, W, 2), (H, W, 4)
+
+# grad[..., 0:4] = du/dx, du/dy, dv/dx, dv/dy
+expansion = grad[..., 0] + grad[..., 3]      # divergence
+rotation  = grad[..., 2] - grad[..., 1]      # curl
+```
+
+`return_grad=True` returns the local derivatives of the flow from the same fit, which are typically less noisy than differentiating the flow afterwards. It works with the cv2-style function as well (`motion_model=` and `return_grad=` as keyword arguments).
+
+On synthetic images with a known stretch, the affine model reduced the mean endpoint error from 0.10 to 0.01 px (fine texture) and from 0.16 to 0.06 px (weak, noisy texture).
+
+Note that this mode is considerably slower (about 11× on CPU at 640×480 in our test) and needs much more memory, so use smaller batches. Both options default to the standard translation model.
+
+
 ### Notes on differentiable optical flow
 Because the entire pyramid, polynomial expansion, and iterative solver are implemented with native differentiable PyTorch ops (`enable_grad=True`), you can backpropagate directly through the flow field into upstream models or parameters.
 Use cases might include:
