@@ -45,28 +45,27 @@ def pick_device(device=None) -> torch.device:
         return torch.device("mps")
     return torch.device("cpu")
 
-
 def poly_expansion_kernels(poly_n: int, poly_sigma: float, device: torch.device) -> torch.Tensor:
-    """Gaussian-weighted least-squares polynomial expansion filters, shape (5, 1, n, n).
+    """Gaussian-weighted least-squares polynomial expansion filters, shape (5, 1, 2n+1, 2n+1).
 
     Arguments
     ==========
-    poly_n: odd kernel size (5 or 7)
+    poly_n: neighbourhood half-size as in OpenCV (typically 5 or 7); kernels are (2n+1) x (2n+1)
     poly_sigma: Gaussian smoothing sigma (1.1 for n=5, 1.5 for n=7)
     device: torch.device
 
     Returns
     ==========
-    filters: (5, 1, n, n) float32 tensor on the specified device. Output channels: [xx, yy, 0.5*xy, x, y].
+    filters: (5, 1, 2n+1, 2n+1) float32 tensor on the specified device. Output channels: [xx, yy, 0.5*xy, x, y].
     """
-    n = poly_n // 2
+    n = poly_n
     x = torch.arange(-n, n + 1, dtype=torch.float64)
     g = torch.exp(-(x ** 2) / (2.0 * poly_sigma ** 2))
     yy, xx = torch.meshgrid(x, x, indexing="ij")
     w = torch.outer(g, g).reshape(-1)
     basis = torch.stack([torch.ones_like(xx), xx, yy, xx ** 2, yy ** 2, xx * yy], dim=-1).reshape(-1, 6)
     G = (basis * w[:, None]).T @ basis
-    K = (torch.linalg.inv(G) @ (basis * w[:, None]).T).reshape(6, poly_n, poly_n)  # [1,x,y,xx,yy,xy]
+    K = (torch.linalg.inv(G) @ (basis * w[:, None]).T).reshape(6, 2 * n + 1, 2 * n + 1)  # [1,x,y,xx,yy,xy]
     out = torch.stack([K[3], K[4], 0.5 * K[5], K[1], K[2]], dim=0).unsqueeze(1)
     return out.to(device=device, dtype=torch.float32).contiguous()
 
@@ -161,8 +160,33 @@ def _box(x, k):
     s = _window_sum(_window_sum(x, k, 3), k, 2)
     return s * _inv_count(x.shape[2], x.shape[3], k, x.device)
 
+def _affine_solve(pack, k, eps=1e-3, return_grad=False):
+    """Fit an affine motion model in each k x k window; return the flow at its centre."""
+    r = k // 2
+    t = torch.arange(-r, r + 1, device=pack.device, dtype=pack.dtype) / max(r, 1)  # offsets in [-1, 1]
 
-def _lk_step(flow, q1, l1, c2, base, scale, win_size):
+    def moment(px, py):  # window mean of pack * dx**px * dy**py
+        kx = (t ** px).view(1, 1, 1, -1).repeat(5, 1, 1, 1) / k
+        ky = (t ** py).view(1, 1, -1, 1).repeat(5, 1, 1, 1) / k
+        return F.conv2d(F.conv2d(pack, kx, padding=(0, r), groups=5), ky, padding=(r, 0), groups=5)
+
+    basis = [(0, 0), (1, 0), (0, 1)]  # 1, dx, dy
+    m = {e: moment(*e) for e in [(0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2)]}
+
+    def block(c):  # 3x3 block for tensor component c
+        return torch.stack([torch.stack([m[i + u, j + v][:, c] for u, v in basis], -1) for i, j in basis], -2)
+
+    G = torch.cat([torch.cat([block(0), block(1)], -1), torch.cat([block(1), block(2)], -1)], -2)
+    h = torch.stack([m[e][:, c] for c in (3, 4) for e in basis], -1)
+    p = torch.linalg.solve(G + eps * torch.eye(6, device=pack.device, dtype=pack.dtype), h)  # u, ux, uy, v, vx, vy
+    flow = torch.stack([p[..., 0], p[..., 3]], dim=1)
+    if not return_grad:
+        return flow
+    grad = torch.stack([p[..., 1], p[..., 2], p[..., 4], p[..., 5]], dim=1) / max(r, 1)
+    return flow, grad
+
+
+def _lk_step(flow, q1, l1, c2, base, scale, win_size, motion_model="translation", return_grad=False):
     """
     One iteration of the Lucas-Kanade update step performed in Farneback optical flow.
     In contrast to the original LK, this step is performed on the polynomial expansion coefficients of the images and not on the raw pixel values.
@@ -204,6 +228,9 @@ def _lk_step(flow, q1, l1, c2, base, scale, win_size):
     ], dim=1) * in_b
 
 
+    if motion_model == "affine":
+        return _affine_solve(pack, win_size, return_grad=return_grad)
+
     g = _box(pack, win_size)
     G11 = g[:, 0:1] + 1e-3
     G12 = g[:, 1:2]
@@ -234,7 +261,6 @@ def _cudnn_ctx(device):
         return torch.backends.cudnn.flags(enabled=True, benchmark=True, deterministic=False, allow_tf32=False)
     return nullcontext()
 
-
 def farneback_flow(
     prev_batch: torch.Tensor,
     cur_batch: torch.Tensor,
@@ -246,7 +272,9 @@ def farneback_flow(
     fine_iters: Optional[int] = None,
     init_flow: Optional[torch.Tensor] = None,
     enable_grad: bool = False,
-) -> torch.Tensor:
+    motion_model: str = "translation",
+    return_grad: bool = False,
+):
     """
     Compute Farneback optical flow between two batches of grayscale images.
     Each frame in the prev batch must have its corresponding (next) frame in the cur batch.
@@ -255,9 +283,9 @@ def farneback_flow(
     ==========
     prev_batch: (B,1,H,W) float32 tensor on the 0..255 scale, previous frames.
     cur_batch: (B,1,H,W) float32 tensor on the 0..255 scale, current frames.
-    poly_filters: (5,1,n,n) float32 tensor, polynomial expansion filters.
+    poly_filters: (5,1,2n+1,2n+1) float32 tensor, polynomial expansion filters.
     win_size: int, window size for local averaging (must be odd).
-    num_levels: int, number of pyramid levels.
+    num_levels: int, number of coarser levels added to the full-resolution one (as in OpenCV).
     pyr_scale: float, pyramid scale factor between levels.
     n_iters: int, number of iterations at each pyramid level.
     fine_iters: Optional[int], number of iterations at the finest level (if None, uses n_iters).
@@ -268,6 +296,11 @@ def farneback_flow(
     flow: (B,2,H,W) float32 tensor representing the estimated optical flow from prev to cur.
 
     """
+
+    if motion_model not in ("translation", "affine"):
+        raise ValueError("motion_model must be 'translation' or 'affine'")
+    if return_grad and (motion_model != "affine" or (fine_iters is not None and fine_iters < 1)):
+        raise ValueError("return_grad needs motion_model='affine' and at least one finest-level iteration")
     B, _, H0, W0 = prev_batch.shape
     device = prev_batch.device
     win_size = int(win_size) | 1
@@ -282,11 +315,12 @@ def farneback_flow(
         pyr_kx, pyr_ky = pg.view(1, 1, 1, -1), pg.view(1, 1, -1, 1)
 
         pyr = [torch.cat([prev_batch, cur_batch], dim=0)]  # prev and cur as one 2B batch
-        for _ in range(1, num_levels):
-            h = int(round(pyr[-1].shape[2] * pyr_scale))
-            w = int(round(pyr[-1].shape[3] * pyr_scale))
-            if min(h, w) < 16:
+        scale = 1.0
+        for _ in range(num_levels):
+            scale *= pyr_scale
+            if min(H0, W0) * scale < 32:  # OpenCV's minimum level size
                 break
+            h, w = int(round(H0 * scale)), int(round(W0 * scale))
             blur = F.conv2d(F.pad(pyr[-1], (pyr_rad,) * 4, mode="replicate"), pyr_kx)
             blur = F.conv2d(blur, pyr_ky)
             pyr.append(F.interpolate(blur, size=(h, w), mode="bilinear", align_corners=False))
@@ -313,6 +347,9 @@ def farneback_flow(
 
             base, scale = _base_grid(H, W, device)
             iters = fine_iters if (lvl == 0 and fine_iters is not None) else n_iters
-            for _ in range(iters):
-                flow = _lk_step(flow, q1, l1, c2, base, scale, win_size)
-    return flow
+            for i in range(iters):
+                if return_grad and lvl == 0 and i == iters - 1:
+                    flow, grad = _lk_step(flow, q1, l1, c2, base, scale, win_size, motion_model, return_grad=True)
+                else:
+                    flow = _lk_step(flow, q1, l1, c2, base, scale, win_size, motion_model)
+    return (flow, grad) if return_grad else flow

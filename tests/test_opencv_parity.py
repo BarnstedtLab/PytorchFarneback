@@ -1,8 +1,9 @@
+
 import numpy as np
 import pytest
 import torch
 
-from PytorchFarneback import TorchFarneback, calcOpticalFlowFarneback
+from PytorchFarneback import TorchFarneback, calcOpticalFlowFarneback, poly_expansion_kernels
 
 cv2 = pytest.importorskip("cv2")
 H, W, M = 200, 280, 40
@@ -159,3 +160,65 @@ def test_localized_elastic_deformation_with_distractor():
 
     # Mean ROI displacement vector accuracy
     np.testing.assert_allclose(out[region_roi].mean(axis=0), gt_flow[region_roi].mean(axis=0), atol=0.12)
+
+
+@pytest.mark.parametrize("levels", [0, 3])
+def test_levels_and_large_motion_match_opencv(levels):
+    """A large shift needs every pyramid level; levels=0 means full resolution only."""
+    rng = np.random.default_rng(1)
+    h, w, m = 480, 640, 40
+    tex = cv2.GaussianBlur(rng.standard_normal((h + 2 * m, w + 2 * m)).astype(np.float32), (0, 0), 3.0)
+    tex = ((tex - tex.min()) / (tex.max() - tex.min()) * 255).astype(np.uint8)
+    dx, dy = (15, -10) if levels else (2, -1)
+    a = tex[m:m + h, m:m + w]
+    b = tex[m - dy:m - dy + h, m - dx:m - dx + w]  # content moves by (dx, dy)
+    args = (None, 0.5, levels, 25, 5, 5, 1.2, 0)
+
+    ref = cv2.calcOpticalFlowFarneback(a, b, *args)
+    out = calcOpticalFlowFarneback(a, b, *args, device="cpu")
+    s = (slice(30, -30), slice(30, -30))
+    assert np.linalg.norm(out[s] - ref[s], axis=-1).mean() < 0.05
+
+
+@pytest.mark.parametrize("poly_n", [5, 7])
+def test_poly_n_is_half_size(poly_n):
+    filters = poly_expansion_kernels(poly_n, 1.2, torch.device("cpu"))
+    assert filters.shape == (5, 1, 2 * poly_n + 1, 2 * poly_n + 1)
+
+
+def test_affine_model_beats_translation_on_stretch():
+    rng = np.random.default_rng(0)
+    h = w = 160
+    tex = cv2.GaussianBlur(rng.standard_normal((h, w)).astype(np.float32), (0, 0), 2.0)
+    a = (tex - tex.mean()) / tex.std() * 40 + 128
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    # b samples a at (x - u, y - v) with u = 0.05 * x_b, so the true flow at x_a is u = x_a * 0.05 / 0.95
+    b = cv2.remap(a, xx * 0.95 + 4, yy, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
+    gt = np.stack([(xx - 4) / 0.95 - xx, np.zeros_like(yy)], axis=-1)
+
+    def err(model):
+        out = TorchFarneback(levels=2, device="cpu", motion_model=model).calc(a, b)
+        return np.linalg.norm(out - gt, axis=-1)[30:-30, 30:-30].mean()
+
+    assert err("affine") < 0.5 * err("translation")
+
+
+def test_affine_model_is_differentiable():
+    a = (torch.rand(1, 1, 64, 64) * 255).requires_grad_()
+    of = TorchFarneback(levels=1, iterations=2, device="cpu", motion_model="affine")
+    of.calc(a, a.detach().roll(1, -1), enable_grad=True).sum().backward()
+    assert torch.isfinite(a.grad).all()
+
+
+def test_affine_gradients_recover_stretch():
+    rng = np.random.default_rng(0)
+    h = w = 160
+    tex = cv2.GaussianBlur(rng.standard_normal((h, w)).astype(np.float32), (0, 0), 2.0)
+    a = (tex - tex.mean()) / tex.std() * 40 + 128
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    b = cv2.remap(a, xx * 0.95 + 4, yy, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
+
+    flow, grad = TorchFarneback(levels=2, device="cpu", motion_model="affine", return_grad=True).calc(a, b)
+    assert flow.shape == (h, w, 2) and grad.shape == (h, w, 4)
+    mean = grad[30:-30, 30:-30].mean(axis=(0, 1))  # du/dx, du/dy, dv/dx, dv/dy
+    np.testing.assert_allclose(mean, [0.05 / 0.95, 0, 0, 0], atol=0.005)
